@@ -261,9 +261,18 @@ const LIBRARY = `(() => {
       if (source?.localName === 'iframe') return 'none';
       while (source !== null && source.draggable !== true) {
         const root = source.getRootNode();
-        source = source.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+        source = source.assignedSlot ?? source.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
       }
       if (source === null) return 'none';
+      let explicit = false;
+      for (let at = source; at !== null; ) {
+        if (at.getAttribute?.('draggable')?.toLowerCase() === 'true') {
+          explicit = true;
+          break;
+        }
+        const root = at.getRootNode?.();
+        at = at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+      }
       const data = new DataTransfer();
       const fire = (target, type, x, y) =>
         target.dispatchEvent(new DragEvent(type, { bubbles: true, composed: true, cancelable: type !== 'dragleave' && type !== 'dragend', clientX: x, clientY: y, screenX: x, screenY: y, dataTransfer: data }));
@@ -280,7 +289,8 @@ const LIBRARY = `(() => {
         } else fire(target, 'dragleave', toX, toY);
       }
       fire(source, 'dragend', toX, toY);
-      return result;
+      // Links and images are draggable by default in HTML; when no HTML drop target accepts them, fall back to a pointer drag.
+      return result === 'refused' && !explicit ? 'none' : result;
     },
   };
 })()`;

@@ -265,3 +265,53 @@ describe('the library kept in each document', () => {
     release();
   });
 });
+
+describe('htmlDrag', () => {
+  function runHtmlDrag(source: Record<string, unknown>, target: Record<string, unknown>): Promise<unknown> {
+    class FakeShadowRoot {}
+    class FakeDataTransfer {}
+    class FakeDragEvent {
+      defaultPrevented = false;
+      constructor(readonly type: string) {}
+      preventDefault(): void {
+        this.defaultPrevented = true;
+      }
+    }
+    const page = vm.createContext({
+      ShadowRoot: FakeShadowRoot,
+      DataTransfer: FakeDataTransfer,
+      DragEvent: FakeDragEvent,
+      document: {
+        elementFromPoint: (x: number) => (x === 10 ? source : target),
+      },
+    });
+    const run = vm.runInContext(`(${LIBRARY_CALL})`, page) as (name: string, json: string) => Promise<string>;
+    return run('htmlDrag', JSON.stringify([10, 10, 50, 50])).then((raw) => JSON.parse(raw) as unknown);
+  }
+
+  it('returns none so pointer drag runs when a default-draggable link has no HTML drop target', async () => {
+    const link = {
+      localName: 'a',
+      draggable: true,
+      parentElement: null,
+      getAttribute: () => null,
+      getRootNode: () => null,
+      dispatchEvent: () => true,
+    };
+    const zone = { dispatchEvent: () => true };
+    await expect(runHtmlDrag(link, zone)).resolves.toBe('none');
+  });
+
+  it('keeps refused for an explicit draggable="true" element whose drop target does not cancel dragover', async () => {
+    const card = {
+      localName: 'div',
+      draggable: true,
+      parentElement: null,
+      getAttribute: (name: string) => (name === 'draggable' ? 'true' : null),
+      getRootNode: () => null,
+      dispatchEvent: () => true,
+    };
+    const zone = { dispatchEvent: () => true };
+    await expect(runHtmlDrag(card, zone)).resolves.toBe('refused');
+  });
+});
