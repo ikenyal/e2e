@@ -268,8 +268,12 @@ describe('the library kept in each document', () => {
 
 describe('htmlDrag', () => {
   function runHtmlDrag(source: Record<string, unknown>, target: Record<string, unknown>): Promise<unknown> {
-    class FakeShadowRoot {}
-    class FakeDataTransfer {}
+    class FakeShadowRoot {
+      readonly host = null;
+    }
+    class FakeDataTransfer {
+      readonly types: string[] = [];
+    }
     class FakeDragEvent {
       defaultPrevented = false;
       constructor(readonly type: string) {}
