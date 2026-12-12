@@ -507,3 +507,44 @@ describe('activeUnder', () => {
     expect(activeUnder(doc as unknown as Node, closed as unknown as WeakMap<Element, ShadowRoot>)).toBe(inner);
   });
 });
+
+describe('Shadow DOM hitTest', () => {
+  class FakeHitElement extends FakeHTMLElement {
+    id = '';
+    parentNode: FakeElement | FakeShadowRoot | null = null;
+    root: FakeDocument | FakeShadowRoot;
+    constructor(tag: string, owner: FakeDocument, root: FakeDocument | FakeShadowRoot = owner) {
+      super(tag, owner);
+      this.root = root;
+    }
+    override getRootNode(): FakeDocument {
+      return this.root as unknown as FakeDocument;
+    }
+    matches(): boolean {
+      return false;
+    }
+    closest(): null {
+      return null;
+    }
+  }
+
+  it('reports a light-DOM overlay covering a shadow host even when shadowRoot.elementFromPoint returns the shadow element', () => {
+    const host = new FakeHitElement('DIV', doc);
+    const shadow = new FakeShadowRoot();
+    Object.assign(shadow, { host, elementFromPoint: () => button });
+    host.shadowRoot = shadow;
+    const button = new FakeHitElement('BUTTON', doc, shadow);
+    button.parentNode = shadow;
+    const overlay = new FakeHitElement('DIV', doc);
+    overlay.id = 'shield';
+    Object.assign(doc, { elementFromPoint: () => overlay });
+
+    expect(nodeOp(asNode(button), 'hitTest', [10, 10])).toEqual({
+      ok: false,
+      reason: 'another element (div#shield) would receive the click',
+    });
+
+    Object.assign(doc, { elementFromPoint: () => host });
+    expect(nodeOp(asNode(button), 'hitTest', [10, 10])).toEqual({ ok: true });
+  });
+});

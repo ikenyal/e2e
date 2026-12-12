@@ -142,6 +142,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (control?.matches(':disabled') === true) return true;
     return above(target, '[aria-disabled]')?.getAttribute('aria-disabled')?.toLowerCase() === 'true';
   };
+  const closedRoots = (globalThis as Record<symbol, WeakMap<Element, ShadowRoot> | undefined>)[Symbol.for('e2e.closedShadowRoots')];
   /**
    * Whether an `inert` element holds the element in the tree as rendered:
    * through the slot it is assigned to and the shadow host of each root it
@@ -247,14 +248,21 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     },
     hitTest(x, y) {
       const element = live();
-      const root = element.getRootNode();
-      const hit = (root instanceof ShadowRoot ? root : document).elementFromPoint(x, y);
+      // Start from the document so a light-DOM or outer-shadow overlay covering a shadow host is caught on every browser (Firefox's shadowRoot.elementFromPoint ignores light-DOM occlusion).
+      let hit = element.ownerDocument.elementFromPoint(x, y);
+      for (let depth = 0; hit !== null && depth < 32; depth += 1) {
+        const shadow = hit.shadowRoot ?? closedRoots?.get(hit) ?? null;
+        if (shadow === null) break;
+        const inner = shadow.elementFromPoint(x, y);
+        if (inner === null || inner === hit) break;
+        hit = inner;
+      }
       if (hit === null) return { ok: false, reason: 'its centre is outside the window' };
       // A part of a button or link is pressed through it, as Playwright retargets one: a hit on the control (its
       // part may have pointer-events: none) reaches the part too. A field is never retargeted.
       const control = element.matches('input, textarea, select') ? element : (element.closest('button, [role=button], a, [role=link]') ?? element);
       // Walk up from the hit through slots, parents, and shadow hosts: Node.contains stops at a slot and a shadow root.
-      for (let at: Node | null = hit; at !== null; at = at instanceof Element && at.assignedSlot !== null ? at.assignedSlot : (at.parentNode ?? (at instanceof ShadowRoot ? at.host : null))) {
+      for (let at: Node | null = hit; at !== null; at = at instanceof Element && at.assignedSlot != null ? at.assignedSlot : (at.parentNode ?? (at instanceof ShadowRoot ? at.host : null))) {
         if (at === element || at === control) return { ok: true };
       }
       // A click inside the label of the element reaches it, unless it presses another control the label holds. Only
