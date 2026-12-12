@@ -548,3 +548,28 @@ describe('Shadow DOM hitTest', () => {
     expect(nodeOp(asNode(button), 'hitTest', [10, 10])).toEqual({ ok: true });
   });
 });
+
+describe('slotted Shadow DOM intersection and scrolling', () => {
+  it('clips viewportIntersection and resolves scrollToEdge through assignedSlot into a shadow scroller', () => {
+    const host = new FakeBox(doc);
+    host.rect = { left: 0, top: 0, width: 300, height: 100 };
+    const scroller = new FakeBox(doc);
+    scroller.rect = { left: 0, top: 0, width: 300, height: 100 };
+    scroller.clientWidth = 300;
+    scroller.clientHeight = 100;
+    scroller.scrollWidth = 300;
+    scroller.scrollHeight = 500;
+    scroller.computed = { position: 'static', overflowX: 'visible', overflowY: 'auto' };
+    const slot = new FakeBox(doc);
+    slot.rect = { left: 0, top: 0, width: 300, height: 100 };
+    slot.parentElement = scroller;
+    const slottedItem = new FakeBox(doc);
+    slottedItem.rect = { left: 10, top: 250, width: 100, height: 30 };
+    slottedItem.parentElement = host;
+    Object.assign(slottedItem, { assignedSlot: slot });
+
+    expect(nodeOp(asNode(slottedItem), 'viewportIntersection', [])).toEqual({ intersects: false, ratio: 0 });
+    expect(nodeOp(asNode(slottedItem), 'scrollToEdge', ['bottom'])).toEqual({ atEdge: true });
+    expect(scroller.scrollTop).toBe(400);
+  });
+});

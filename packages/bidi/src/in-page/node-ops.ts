@@ -209,6 +209,26 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     }
     return null;
   };
+  /** An element's parent in the flat tree: its slot (open or tracked closed shadow root), parentElement, or shadow host. */
+  const flatParent = (at: Element): Element | null => {
+    if (at.assignedSlot != null) return at.assignedSlot;
+    if (at.parentElement !== null) {
+      const closed = closedRoots?.get(at.parentElement);
+      if (closed !== undefined && typeof closed.querySelectorAll === 'function') {
+        const wanted = at.getAttribute('slot') ?? '';
+        for (const slot of closed.querySelectorAll('slot')) {
+          if (closed.slotAssignment === 'manual') {
+            if ((slot as HTMLSlotElement).assignedElements().includes(at)) return slot;
+          } else if ((slot.getAttribute('name') ?? '') === wanted) {
+            return slot;
+          }
+        }
+      }
+      return at.parentElement;
+    }
+    const root = at.getRootNode();
+    return root instanceof ShadowRoot ? root.host : null;
+  };
   /** How much of `target`'s box is inside the window, past what its scrolling ancestors clip. */
   const intersection = (target: Element): { readonly intersects: boolean; readonly ratio: number } => {
     const box = target.getBoundingClientRect();
@@ -220,7 +240,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     };
     // A fixed box is clipped by the window alone; an absolute one by the scrollers that position it.
     let position = getComputedStyle(target).position;
-    for (let parent = target.parentElement ?? (target.getRootNode() as ShadowRoot).host ?? null; parent !== null && position !== 'fixed'; parent = parent.parentElement ?? (parent.getRootNode() as ShadowRoot).host ?? null) {
+    for (let parent = flatParent(target); parent !== null && position !== 'fixed'; parent = flatParent(parent)) {
       const style = getComputedStyle(parent);
       if (position !== 'absolute' || style.position !== 'static') {
         const inner = parent.getBoundingClientRect();
@@ -523,7 +543,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       };
       const horizontal = dx !== 0;
       let container: Element | null = live();
-      while (container !== null && !scrolls(container, horizontal)) container = container.parentElement ?? ((container.getRootNode() as ShadowRoot).host ?? null);
+      while (container !== null && !scrolls(container, horizontal)) container = flatParent(container);
       const target = container ?? document.scrollingElement ?? document.documentElement;
       const before = [target.scrollLeft, target.scrollTop];
       target.scrollBy({ left: dx, top: dy, behavior: 'instant' });
@@ -539,7 +559,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         return room > 1 && (page ? overflow !== 'hidden' : overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay');
       };
       let container: Element | null = live();
-      while (container !== null && !scrolls(container)) container = container.parentElement ?? ((container.getRootNode() as ShadowRoot).host ?? null);
+      while (container !== null && !scrolls(container)) container = flatParent(container);
       if (container === null) return { atEdge: true };
       const max = horizontal ? container.scrollWidth - container.clientWidth : container.scrollHeight - container.clientHeight;
       // Content that overflows leftward or upward (right-to-left text, a reversed flex column) scrolls over [-max, 0], not
