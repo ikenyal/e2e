@@ -259,6 +259,51 @@ describe('dragTo', () => {
     await performAtPoint(tab, { x: 10, y: 10 }, { kind: 'dragTo', target: { x: 50, y: 50 } }, budgetFor('dragTo'));
     expect(buttons(inputs)).toEqual([]);
   });
+
+  it('runs htmlDrag inside the iframe document with frame-local coordinates when source and target share a frame', async () => {
+    let receive: (message: string) => void = () => undefined;
+    const calls: { context: string; name: string; args: unknown[] }[] = [];
+    const transport: BidiTransport = {
+      send: (message) => {
+        const { id, method, params } = JSON.parse(message) as {
+          id: number;
+          method: string;
+          params: { target?: { context: string }; arguments?: { value: string }[]; functionDeclaration?: string };
+        };
+        const reply = (result: unknown): void => queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result })));
+        if (method === 'input.performActions') return reply({});
+        const [name, json] = params.arguments ?? [];
+        if (params.functionDeclaration !== LIBRARY_CALL || name === undefined || json === undefined) {
+          return reply({ type: 'success', result: { type: 'null' }, realm: 'r' });
+        }
+        const context = params.target?.context ?? '';
+        const args = JSON.parse(json.value) as unknown[];
+        const opName = name.value === 'op' ? String(args[1]) : name.value;
+        const opArgs = name.value === 'op' ? ((args[2] as unknown[] | undefined) ?? []) : args;
+        calls.push({ context, name: opName, args: opArgs });
+        let value: unknown = null;
+        if (opName === 'checkEnabled' || opName === 'hitTest') value = { ok: true };
+        else if (opName === 'stableBox') value = { box: args[0] === 'n1' ? { x: 10, y: 20, width: 20, height: 20 } : { x: 60, y: 20, width: 20, height: 20 }, moving: false };
+        else if (opName === 'metrics') value = { width: 800, height: 600 };
+        else if (opName === 'frameBox') value = { x: 100, y: 200, hit: true };
+        else if (opName === 'htmlDrag') value = 'dropped';
+        reply({ type: 'success', result: { type: 'string', value: JSON.stringify(value) }, realm: 'r' });
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const tab = new Tab(new BidiConnection(transport), 'top');
+    tab.linkFrame('iframe-1', 'top', '#dnd');
+    const src = { tab, context: 'iframe-1', pageId: 'n1' };
+    const dst = { tab, context: 'iframe-1', pageId: 'n2' };
+    const context = { projectRoot: '.', home: () => dst };
+    await performOnNode(context, src, { kind: 'dragTo', target: { id: 'n2', revision: 'r1' } }, budgetFor('dragTo'));
+    const htmlDragCall = calls.find((c) => c.name === 'htmlDrag');
+    expect(htmlDragCall).toEqual({ context: 'iframe-1', name: 'htmlDrag', args: [20, 30, 70, 30] });
+  });
 });
 
 describe('type', () => {
