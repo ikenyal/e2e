@@ -507,3 +507,64 @@ describe('activeUnder', () => {
     expect(activeUnder(doc as unknown as Node, closed as unknown as WeakMap<Element, ShadowRoot>)).toBe(inner);
   });
 });
+
+describe('modal dialog inertness', () => {
+  class FakeModalElement extends FakeHTMLElement {
+    modal = false;
+    visible = true;
+    get localName(): string {
+      return this.tagName.toLowerCase();
+    }
+    hasAttribute(name: string): boolean {
+      return this.attributes.has(name);
+    }
+    matches(selector: string): boolean {
+      return selector === 'dialog:modal' && this.modal;
+    }
+    closest(): null {
+      return null;
+    }
+    checkVisibility(): boolean {
+      return this.visible;
+    }
+  }
+
+  it('marks background controls inert behind an open modal dialog while keeping controls inside it live', () => {
+    const dialog = new FakeModalElement('DIALOG', doc);
+    dialog.modal = true;
+    const inside = new FakeModalElement('BUTTON', doc);
+    inside.parentElement = dialog;
+    const outside = new FakeModalElement('BUTTON', doc);
+    Object.assign(doc, { querySelectorAll: () => [dialog, inside, outside] });
+    vi.stubGlobal('getComputedStyle', () => ({ visibility: 'visible', position: 'static', overflowX: 'visible', overflowY: 'visible' }));
+
+    expect(nodeOp(asNode(inside), 'checkEnabled', [true])).toEqual({ ok: true });
+    expect(nodeOp(asNode(outside), 'checkEnabled', [true])).toEqual({ ok: false, reason: 'it is inert (a modal or the app blocks it)' });
+  });
+
+  it('marks a lower stacked modal inert using modalDialogOrder when a newer modal is on top', () => {
+    const first = new FakeModalElement('DIALOG', doc);
+    first.modal = true;
+    const second = new FakeModalElement('DIALOG', doc);
+    second.modal = true;
+    const inFirst = new FakeModalElement('BUTTON', doc);
+    inFirst.parentElement = first;
+    const inSecond = new FakeModalElement('BUTTON', doc);
+    inSecond.parentElement = second;
+    Object.assign(doc, { querySelectorAll: () => [first, second, inFirst, inSecond] });
+    const order = new WeakMap<Element, number>([
+      [first as unknown as Element, 1],
+      [second as unknown as Element, 2],
+    ]);
+    const key = Symbol.for('e2e.modalDialogOrder');
+    const prev = (globalThis as Record<symbol, unknown>)[key];
+    (globalThis as Record<symbol, unknown>)[key] = order;
+    vi.stubGlobal('getComputedStyle', () => ({ visibility: 'visible', position: 'static', overflowX: 'visible', overflowY: 'visible' }));
+    try {
+      expect(nodeOp(asNode(inSecond), 'checkEnabled', [true])).toEqual({ ok: true });
+      expect(nodeOp(asNode(inFirst), 'checkEnabled', [true])).toEqual({ ok: false, reason: 'it is inert (a modal or the app blocks it)' });
+    } finally {
+      (globalThis as Record<symbol, unknown>)[key] = prev;
+    }
+  });
+});

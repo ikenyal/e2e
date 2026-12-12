@@ -142,24 +142,73 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (control?.matches(':disabled') === true) return true;
     return above(target, '[aria-disabled]')?.getAttribute('aria-disabled')?.toLowerCase() === 'true';
   };
-  /**
-   * Whether an `inert` element holds the element in the tree as rendered:
-   * through the slot it is assigned to and the shadow host of each root it
-   * sits in. An open modal dialog is in the top layer, out of reach of an
-   * `inert` above it, though not of its own. What a modal dialog makes inert
-   * has no attribute to show it, and only Chromium orders the top layer:
-   * `waitReady` asks it.
-   */
-  const isInert = (target: Element): boolean => {
-    for (let at: Element | null = target; at !== null; ) {
-      if (at.hasAttribute('inert')) return true;
-      if (at.matches('dialog:modal')) return false;
+  const closedRoots = (globalThis as Record<symbol, WeakMap<Element, ShadowRoot> | undefined>)[Symbol.for('e2e.closedShadowRoots')];
+  const modalOrder = (globalThis as Record<symbol, WeakMap<Element, number> | undefined>)[Symbol.for('e2e.modalDialogOrder')];
+  const shadowOf = (el: Element): ShadowRoot | null => el.shadowRoot ?? closedRoots?.get(el) ?? null;
+  const openModalDialogsIn = (root: Document | ShadowRoot, found: Element[] = []): Element[] => {
+    if (typeof root.querySelectorAll !== 'function') return found;
+    for (const el of root.querySelectorAll('*')) {
+      if (el.localName === 'dialog') {
+        try {
+          if (el.matches('dialog:modal')) found.push(el);
+        } catch {
+          // A browser without `:modal` support leaves no modal dialog to block on.
+        }
+      }
+      const shadow = shadowOf(el);
+      if (shadow !== null) openModalDialogsIn(shadow, found);
+    }
+    return found;
+  };
+  const topModalIn = (doc: Document, dialogs: readonly Element[]): Element | undefined => {
+    if (dialogs.length <= 1) return dialogs[0];
+    const open = new Set(dialogs);
+    let active = doc.activeElement;
+    while (active !== null) {
+      const inner = shadowOf(active)?.activeElement ?? null;
+      if (inner === null) break;
+      active = inner;
+    }
+    for (let at: Element | null = active; at !== null; ) {
+      if (open.has(at)) return at;
       const root = at.getRootNode();
       at = at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
     }
-    return false;
+    let top: Element | undefined;
+    let topOrder = 0;
+    for (const dialog of dialogs) {
+      const order = modalOrder?.get(dialog);
+      if (order === undefined) return undefined;
+      if (order > topOrder) {
+        top = dialog;
+        topOrder = order;
+      }
+    }
+    return top;
   };
-  /** Whether the element holds focus within its own document or shadow root. */
+  /**
+   * Whether an `inert` attribute or an open modal `<dialog>` blocks the
+   * element in the tree as rendered: through the slot it is assigned to and
+   * the shadow host of each root it sits in. The topmost modal dialog is in
+   * the top layer, out of reach of an `inert` above it (though not of its own),
+   * and makes everything outside it — including lower modal dialogs — inert.
+   */
+  const isInert = (target: Element): boolean => {
+    const modals = openModalDialogsIn(target.ownerDocument);
+    const topModal = modals.length > 0 ? topModalIn(target.ownerDocument, modals) : undefined;
+    const activeModals = topModal !== undefined ? new Set<Element>([topModal]) : modals.length > 0 ? new Set<Element>(modals) : undefined;
+    for (let at: Element | null = target; at !== null; ) {
+      if (at.hasAttribute('inert')) return true;
+      if (activeModals !== undefined) {
+        if (activeModals.has(at)) return false;
+      } else if (at.matches('dialog:modal')) {
+        return false;
+      }
+      const root = at.getRootNode();
+      at = at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    return activeModals !== undefined;
+  };
   const holdsFocus = (target: Element): boolean => {
     const root = target.getRootNode();
     return (root instanceof Document || root instanceof ShadowRoot) && root.activeElement === target;
