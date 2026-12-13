@@ -492,8 +492,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   }
 
   /** Computed style of any element, SVG included, or undefined in a document with no view. */
-  const styleOf = (el: Element): CSSStyleDeclaration | undefined =>
-    el.ownerDocument.defaultView?.getComputedStyle(el);
+  const styleOf = memoized((el: Element) => el.ownerDocument.defaultView?.getComputedStyle(el));
 
   /** `display` values on which `content-visibility: hidden` skips nothing (checked against `checkVisibility()` in Chromium). */
   const BOXES_THAT_SKIP_NOTHING = new Set(['contents', 'inline', 'inline list-item', 'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'ruby', 'ruby-text']);
@@ -1016,7 +1015,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (LINE_BREAKING_TAGS.indexOf(el.tagName.toLowerCase()) !== -1 || isEditingHost(el)) return false;
     const style = styleOf(el);
     if (style === undefined || hidesSubtree(el, style)) return false;
-    if (el instanceof HTMLSlotElement ? style.visibility !== 'visible' : isHidden(el, style)) return false;
+    if (el instanceof HTMLSlotElement ? style.visibility !== 'visible' : isHidden(el)) return false;
     return isInlineLevel(style);
   });
 
@@ -1057,7 +1056,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const style = styleOf(inner);
       if (style === undefined || hidesSubtree(inner, style)) continue;
       const breaking = LINE_BREAKING_TAGS.indexOf(inner.tagName.toLowerCase()) !== -1;
-      if (breaking || !isInlineLevel(style) || !isHidden(inner, style)) out += ' ';
+      if (breaking || !isInlineLevel(style) || !isHidden(inner)) out += ' ';
     }
     return out;
   };
@@ -1298,7 +1297,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * which a range's box does not reflect, so text under a hidden one is
    * hidden, where Playwright calls it visible.
    */
-  const isHidden = (el: Element, style = styleOf(el)): boolean => {
+  const isHidden = memoized((el: Element): boolean => {
+    const style = styleOf(el);
     if (style === undefined) return true;
     if (isSkippedContent(el)) return true;
     if (style.display === 'contents') {
@@ -1312,7 +1312,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (isInClosedDetails(el)) return true;
     const rect = el.getBoundingClientRect();
     return !(rect.width > 0 && rect.height > 0);
-  };
+  });
 
   /**
    * True for a checkbox or radio hidden only by having no box, under a shown
@@ -1928,7 +1928,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         expanded,
         pressed,
         focused: focusedElement === el,
-        hidden: isHidden(el, style),
+        hidden: isHidden(el),
         secure,
         readonly: readOnlyOf(el, tag, role),
         empty: projection.emptyState ? emptyOf(el, secure) : null,
@@ -2053,7 +2053,20 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   };
 
   if (options.mode.kind === 'all') {
-    const keep = options.keep;
+    const { keep } = options;
+    const { candidates } = options.mode;
+    let visited = 1; // The document element is always included.
+    /** A necessary condition only. The engine still applies its full matcher to the results. */
+    const candidate = (el: Element, tag: string): boolean => {
+      switch (candidates) {
+        case undefined: return true;
+        case 'selected': return keep?.has(el) === true;
+        case 'testId': return el.hasAttribute(options.testIdAttribute);
+        case 'placeholder': return el.hasAttribute('placeholder');
+        case 'label': return el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') || 'labels' in el;
+        default: return (roleOf(el, tag) ?? '') === candidates.role;
+      }
+    };
     /** What an element inherits from the elements above it. */
     interface Above {
       /** Under an element the walk does not read: only an element a locator asks for is listed. */
@@ -2077,20 +2090,21 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       // An element the walk does not read (a `<title>`, a `<col>`, a canvas's fallback content) is still one a CSS
       // selector or a test id names, as a browser's own locator finds it: it is listed when a locator asks for it.
       if (!unread || keep?.has(el) === true || el.hasAttribute(options.testIdAttribute)) {
-        if (nodes.length >= maxNodes) {
+        if (visited >= maxNodes) {
           truncated = true;
           return;
         }
-        index = include(el, parent, style);
-        const node = nodes[index]!;
-        if (ariaHidden) node.ariaHidden = true;
-        // The observation lists such an input as shown, and a role query has to find what the model was shown.
-        // It lists none the tree walk drops whole (`display: none`, `aria-hidden`, inert), so those stay hidden here.
-        if (node.states.hidden && !dropped && isDrawnByLabel(el, style)) node.states.hidden = false;
-        if (tag === 'iframe') {
-          markFrame(node, el, style);
-          return;
+        visited += 1;
+        if (candidate(el, tag)) {
+          index = include(el, parent, style);
+          const node = nodes[index]!;
+          if (ariaHidden) node.ariaHidden = true;
+          // The observation lists such an input as shown, and a role query has to find what the model was shown.
+          // It lists none the tree walk drops whole (`display: none`, `aria-hidden`, inert), so those stay hidden here.
+          if (node.states.hidden && !dropped && isDrawnByLabel(el, style)) node.states.hidden = false;
+          if (tag === 'iframe') markFrame(node, el, style);
         }
+        if (tag === 'iframe') return;
       }
       // A locator reaches into SVG and MathML (a focusable `<mi>`), whose parts the model's read leaves out.
       const inner: Above = { unread: unread || (OPAQUE_TAGS.indexOf(tag) !== -1 && tag !== 'svg' && tag !== 'math'), dropped, ariaHidden };
@@ -2129,7 +2143,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // dialog's ancestors are walked to reach it and list nothing of their own.
     const place = modal === undefined ? 'inside' : modal.placeOf(el);
     if (place === 'outside') return;
-    const hidden = isHidden(el, style);
+    const hidden = isHidden(el);
     // The two elements listed by a rule of their own carry nothing a person
     // sees past their edges: a frame with no box shows none of its document,
     // and a select with none offers no options.
