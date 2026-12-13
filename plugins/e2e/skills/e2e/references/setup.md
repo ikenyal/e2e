@@ -326,6 +326,8 @@ export default {
   `@e2e-dev/limrun`, `@e2e-dev/e2b`). Some install the app from their own
   `app` or `buildId` option (omit `app.appPath`), others install
   `app.appPath`: see each provider's page.
+  If you implement `storage`, `release` must revoke the lease's access and
+  wipe app data before reuse, even if worker cleanup failed or timed out.
 - `test.setup` and `session` require a `DeviceProvider` that implements
   `storage`. Otherwise sign in per test with `screen` actions or `agent.act`
   (topic `writing-tests`, "Sign-in sessions").
